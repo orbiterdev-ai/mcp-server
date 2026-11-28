@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { getAuthHeaders } from './auth.js';
 
 /**
@@ -230,7 +231,7 @@ export function getTelemetry(): OrbiterTelemetry {
 // ── Helpers ──
 
 function generateId(): string {
-    return [...Array(16)].map(() => Math.floor(Math.random() * 16).toString(16)).join('');
+    return crypto.randomBytes(8).toString('hex');
 }
 
 function detectIDE(): string {

@@ -119,7 +119,9 @@ export function analyzeCodexConfig(input: string, cliPath?: string): CodexConfig
     hasDuplicateBridgeHooks: Object.values(bridgeHookCounts).some((count) => count > 1),
     hooksFeatureEnabled: /^\s*hooks\s*=\s*true(?:\s|#|$)/m.test(input),
     hooksFeatureDisabled: /^\s*hooks\s*=\s*false(?:\s|#|$)/m.test(input),
-    referencesCli: cliPath ? input.includes(cliPath) : input.includes('codex-hook'),
+    referencesCli: cliPath
+      ? input.includes(cliPath) || input.includes(tomlBasicString(cliPath))
+      : input.includes('codex-hook'),
     hasOrbiterMcpServer: input.includes(ORBITER_MCP_SERVER_MARKER),
     backendMode: backendModeFromHookCommands(hookCommands),
     captureDir: captureDirFromHookCommands(hookCommands),
@@ -313,8 +315,9 @@ function backendModeFromHookCommands(commands: string[]): CodexConfigBackendMode
 function captureDirFromHookCommands(commands: string[]): string | undefined {
   const command = commands.find((item) => item.includes('--capture-dir'));
   if (!command) return undefined;
-  const match = command.match(/--capture-dir\s+("[^"]+"|\S+)/);
-  return match?.[1]?.replace(/^"|"$/g, '').replace(/\\"/g, '"');
+  const quoted = command.match(/--capture-dir\s+"((?:\\.|[^"\\])*)"/)?.[1];
+  if (quoted !== undefined) return quoted.replace(/\\([\\"])/g, '$1');
+  return command.match(/--capture-dir\s+(\S+)/)?.[1];
 }
 
 function mockDecisionFromHookCommands(commands: string[]): CodexApprovalStatus | undefined {
@@ -340,7 +343,7 @@ function tomlBasicString(value: string): string {
 }
 
 function shellDoubleQuote(value: string): string {
-  return `"${value.replace(/"/g, '\\"')}"`;
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
 function countMatches(input: string, pattern: RegExp): number {

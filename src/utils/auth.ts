@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { loadCredentials } from '../auth/credentials.js';
 
 /**
@@ -40,5 +41,5 @@ export function getAuthHeadersWithTrace(traceId: string): Record<string, string>
  * Generate a 32-char hex trace ID (compatible with OTEL trace_id format).
  */
 function generateTraceId(): string {
-    return [...Array(32)].map(() => Math.floor(Math.random() * 16).toString(16)).join('');
+    return crypto.randomBytes(16).toString('hex');
 }

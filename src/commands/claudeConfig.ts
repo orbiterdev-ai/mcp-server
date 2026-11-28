@@ -613,7 +613,7 @@ function parseScope(value: string | undefined): ClaudeConfigScope | undefined {
 
 function shellToken(value: string): string {
   if (!/[\s"]/u.test(value)) return value;
-  return `"${value.replace(/"/g, '\\"')}"`;
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
 function isRecord(value: unknown): value is JsonRecord {

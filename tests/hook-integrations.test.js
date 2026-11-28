@@ -436,7 +436,7 @@ test('Antigravity setup can align native command policy for Orbiter-gated execut
   const workspace = mkTempDir('orbiter-antigravity-native-');
   const projectsDir = mkTempDir('orbiter-antigravity-projects-');
   const projectConfigPath = path.join(projectsDir, 'project.json');
-  const folderUri = `file:///${workspace.replace(/\\/g, '/').replace(':', '%3A')}`;
+  const folderUri = `file:///${workspace.replace(/\\/g, '/').replace(/:/g, '%3A')}`;
   fs.writeFileSync(projectConfigPath, JSON.stringify({
     id: 'project-native-test',
     name: 'native_test',
@@ -501,28 +501,34 @@ test('Antigravity setup can align native command policy for Orbiter-gated execut
   assert.equal(afterDoctor.nativeCommandPolicy.readyForOrbiterGate, true);
 });
 
-test('Claude Code plugin ships a single enforced synchronous PermissionRequest gate', (t) => {
-  // v1.1.x replaced the legacy orbiter-bridge 7-hook settings.json with a single
-  // enforced PermissionRequest hook in hooks/hooks.json (auto-loaded by convention).
+test('Claude Code plugin ships enforced synchronous v1.2 lifecycle hooks', (t) => {
+  // v1.2.x declares the unified synchronous hook runner across PreToolUse,
+  // PermissionRequest, PostToolUse, and Stop in hooks/hooks.json (auto-loaded).
   const hooksPath = path.join(packageRoot, 'orbiter-plugin', 'hooks', 'hooks.json');
   if (!fs.existsSync(hooksPath)) {
-    t.skip('orbiter-plugin lives in orbiterdev-ai/orbiter-plugin in standalone exports');
+    t.skip('orbiter-plugin lives in orbiterdev-ai/claude-code-plugin in standalone exports');
     return;
   }
   const hooks = JSON.parse(fs.readFileSync(hooksPath, 'utf8')).hooks;
 
   assert.ok(Array.isArray(hooks.PermissionRequest), 'PermissionRequest should be configured');
-  assert.deepEqual(Object.keys(hooks), ['PermissionRequest'], 'only PermissionRequest should be declared');
-  assert.equal(hooks.PermissionRequest[0].matcher, '*', 'the gate must cover every permissioned tool');
+  assert.deepEqual(
+    Object.keys(hooks),
+    ['PreToolUse', 'PermissionRequest', 'PostToolUse', 'Stop'],
+    'expected v1.2 lifecycle hooks only',
+  );
+  assert.equal(hooks.PreToolUse[0].matcher, '.*', 'PreToolUse gate must cover every tool');
+  assert.equal(hooks.PermissionRequest[0].matcher, '.*', 'PermissionRequest gate must cover every tool');
 
-  const permissionRequest = hooks.PermissionRequest[0].hooks[0];
-  assert.equal(permissionRequest.type, 'command');
-  assert.match(permissionRequest.command, /orbiter-plugin-hook\.cjs/);
-  assert.match(permissionRequest.command, /permission-check/);
-  // Blocking, not fire-and-forget: an async hook could not return a decision.
-  assert.equal(Object.hasOwn(permissionRequest, 'async'), false);
-  assert.equal(permissionRequest.env.ORBITER_SERVER_URL, 'https://api.orbiterdev.ai');
-  assert.equal(permissionRequest.env.ORBITER_CREDENTIAL_PROFILE, 'claude-code');
+  for (const eventName of ['PreToolUse', 'PermissionRequest', 'PostToolUse', 'Stop']) {
+    const hook = hooks[eventName][0].hooks[0];
+    assert.equal(hook.type, 'command');
+    assert.match(hook.command, /orbiter-plugin-hook\.cjs/);
+    // Blocking, not fire-and-forget: an async hook could not return a decision.
+    assert.equal(Object.hasOwn(hook, 'async'), false);
+  }
+  assert.equal(hooks.PreToolUse[0].hooks[0].timeout, 300);
+  assert.equal(hooks.PermissionRequest[0].hooks[0].timeout, 300);
 });
 
 test('Claude Code plugin manifest must NOT declare hooks (duplicate-load regression)', (t) => {
@@ -812,4 +818,48 @@ test('hook fixtures avoid credential-shaped payloads', () => {
     const content = fs.readFileSync(path.join(fixturesRoot, file), 'utf8');
     assert.doesNotMatch(content, secretLike, `${file} should not contain credential-shaped text`);
   }
+});
+
+test('CodeQL security hardening: CSPRNG telemetry/trace IDs and complete backslash/quote shell escaping', async () => {
+  const { OrbiterTelemetry } = require(path.join(packageRoot, 'dist', 'utils', 'telemetry.js'));
+  const { getAuthHeaders } = require(path.join(packageRoot, 'dist', 'utils', 'auth.js'));
+  const { patchCodexConfig, analyzeCodexConfig } = require(path.join(packageRoot, 'dist', 'codex', 'config.js'));
+  const { patchGeminiSettings, analyzeGeminiSettings } = require(path.join(packageRoot, 'dist', 'gemini', 'config.js'));
+
+  const telemetry = new OrbiterTelemetry({ serverUrl: 'http://127.0.0.1:1' });
+  try {
+    const spanA = telemetry.startSpan('test-a', 'tool_call');
+    const spanB = telemetry.startSpan('test-b', 'tool_call');
+    assert.match(spanA.trace_id, /^[0-9a-f]{16}$/);
+    assert.match(spanA.span_id, /^[0-9a-f]{16}$/);
+    assert.notEqual(spanA.trace_id, spanB.trace_id);
+  } finally {
+    await telemetry.shutdown();
+  }
+
+  const headers = getAuthHeaders();
+  assert.match(headers['X-Orbiter-Trace-Id'], /^[0-9a-f]{32}$/);
+
+  const trickyPath = 'C:\\Users\\Test Dir\\sub"dir\\capture\\';
+  const codexToml = patchCodexConfig('', { cliPath: 'C:\\Users\\Test Dir\\dist\\index.js' }, {
+    adapter: 'mock',
+    offlineCapture: true,
+    captureDir: trickyPath,
+  });
+  assert.ok(codexToml.includes('C:\\\\Users\\\\Test Dir\\\\sub\\"dir\\\\capture\\\\'));
+  const codexAnalysis = analyzeCodexConfig(codexToml, 'C:\\Users\\Test Dir\\dist\\index.js');
+  assert.equal(codexAnalysis.referencesCli, true);
+  assert.equal(codexAnalysis.captureDir, trickyPath);
+
+  const geminiJson = patchGeminiSettings('', {
+    cliPath: 'C:\\Users\\Test Dir\\dist\\index.js',
+    runnerCommandPath: 'C:\\Users\\Test Dir\\.gemini\\hooks\\orbiter-gemini-hook.cjs',
+  }, {
+    adapter: 'mock',
+    offlineCapture: true,
+    captureDir: trickyPath,
+  });
+  const geminiAnalysis = analyzeGeminiSettings(geminiJson, 'C:\\Users\\Test Dir\\dist\\index.js');
+  assert.equal(geminiAnalysis.referencesCli, true);
+  assert.equal(geminiAnalysis.captureDir, trickyPath);
 });

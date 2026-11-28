@@ -188,8 +188,9 @@ export function analyzeGeminiSettings(input: string, cliPath?: string): GeminiCo
   });
   const commands = collectHookCommands(settings);
   const hasOrbiterMcpServer = isRecord(settings.mcpServers) && isRecord(settings.mcpServers[GEMINI_MCP_SERVER_NAME]);
+  const escapedCliPath = cliPath ? cliPath.replace(/\\/g, '\\\\') : undefined;
   const referencesCli = cliPath
-    ? commands.some((command) => command.includes(cliPath) || command.includes(GEMINI_HOOK_RUNNER_FILENAME))
+    ? commands.some((command) => command.includes(cliPath) || (escapedCliPath ? command.includes(escapedCliPath) : false) || command.includes(GEMINI_HOOK_RUNNER_FILENAME))
     : commands.some((command) => command.includes('gemini-hook') || command.includes(GEMINI_HOOK_RUNNER_FILENAME));
 
   return {
@@ -395,8 +396,8 @@ function backendModeFromHookCommands(commands: string[]): GeminiConfigBackendMod
 
 function captureDirFromHookCommands(commands: string[]): string | undefined {
   const command = commands.find((item) => item.includes('gemini-hook') && item.includes('--capture-dir'));
-  const quoted = command?.match(/--capture-dir\s+"([^"]+)"/)?.[1];
-  if (quoted) return quoted.replace(/\\"/g, '"');
+  const quoted = command?.match(/--capture-dir\s+"((?:\\.|[^"\\])*)"/)?.[1];
+  if (quoted !== undefined) return quoted.replace(/\\([\\"])/g, '$1');
   return command?.match(/--capture-dir\s+(\S+)/)?.[1];
 }
 
@@ -449,7 +450,7 @@ function emptyAnalysis(): GeminiConfigAnalysis {
 
 function shellToken(value: string): string {
   if (!/[\s"]/u.test(value)) return value;
-  return `"${value.replace(/"/g, '\\"')}"`;
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
 function isRecord(value: unknown): value is JsonRecord {
